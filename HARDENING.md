@@ -4,58 +4,91 @@
 
 > This file was generated automatically by the hardening agent.
 
-**Policy SHA:** `d636be7e43ef829af6e853da6b3c7566db9f72fe`
+**Policy SHA:** `374911c4be584df24e6da57af2d990570ef0f859`
 
 **Test Policy SHA:** `843adf9e4b8f85d0c08b27b9d0b09dd094b54702`
 
 **Harden Agent Version:** `2`
 
-Action **KittyCAD--action-install-cli/v0.2.16** was hardened automatically. 4 finding(s) were identified and resolved across 1 iteration(s).
+Action **KittyCAD--action-install-cli/v0.2.16** was hardened automatically. 3 finding(s) were identified and resolved across 1 iteration(s).
 
 ## Findings Fixed
 
 ### script-injection (severity: high)
 
-Rule (a): A GitHub Actions expression `${{ github.action_path }}` is directly interpolated inside a `run:` shell command string. Even though `github.action_path` is GitHub-controlled, any `${{ ... }}` expression inside a `run:` block is a script-injection risk because the value flows through YAML template substitution before the shell ever sees it. The offending line is: `run: sudo --preserve-env ${{ github.action_path }}/entrypoint.sh`. Fix: use the `$GITHUB_ACTION_PATH` environment variable instead (as already done in the Windows step).
+Rule (a): a GitHub Actions expression is placed directly in a run: script. Line: `run: sudo --preserve-env ${{ github.action_path }}/entrypoint.sh`. Fix: set `ACTION_PATH: ${{ github.action_path }}` in the step's env: and run `sudo --preserve-env "$ACTION_PATH/entrypoint.sh"`.
 
 Locations:
 
-- `action.yml:16`
+- `action.yml:19`
 
 ### script-injection (severity: high)
 
-Rule (a): A GitHub Actions expression `${{ steps.install-kittycad.outputs.version }}` is directly interpolated inside a `run:` shell command string in the workflow. Step outputs can be attacker-influenced and are injected into the shell command before quoting. The offending line is: `echo "Version from output is: ${{ steps.install-kittycad.outputs.version }}"`  Fix: assign the value to an env var and reference it as `"$ENV_VAR"` in the shell.
+Rule (b): an env var is expanded without quotes in a composite-action run: block. Line: `run: $GITHUB_ACTION_PATH/entrypoint-win.sh`. Composite actions inherit env from the calling workflow, so treat this value as untrusted. Without quotes the shell splits the path on whitespace and expands globs. Quote it: `"$GITHUB_ACTION_PATH/entrypoint-win.sh"`.
 
 Locations:
 
-- `.github/workflows/install-kittycad-cli-test.yml:17`
+- `action.yml:24`
 
-### unpinned-uses (severity: high)
+### prior-fix (severity: high)
 
-The workflow uses `actions/checkout@v3` (a mutable tag reference) in two jobs. Tags can be moved to point to a different, potentially malicious commit. Both occurrences must be pinned to a full 40-character commit SHA (e.g. `actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v3`).
+Carried forward from this version's previous harden, which fixed it; fix it again unless the code no longer has the problem. The previous harden changed action.yml without recording a finding for it, and this analysis reported nothing there. Re-apply its security changes unless the code no longer needs them. The previous patch:
+```diff
+diff --git a/action.yml b/action.yml
+index 84b19db..8e6a3c3 100644
+--- a/action.yml
++++ b/action.yml
+@@ -3,28 +3,40 @@ description: 'Install KittyCAD CLI on a Linux or Windows host for use in Github
+ branding:
+   icon: box
+   color: gray-dark
+-
+ outputs:
+   version:
+     description: 'The KittyCAD CLI version that was installed'
+     value: ${{ steps.set-output.outputs.version }}
+-
+ runs:
+   using: 'composite'
+   steps:
+-
+     - name: install cli Linux
+       id: install-kittycad-cli
+       if: runner.os == 'Linux'
+-      run: sudo --preserve-env ${{ github.action_path }}/entrypoint.sh
++      run: sudo --preserve-env "$GITHUB_ACTION_PATH/entrypoint.sh"
+       shell: bash
+-
+     - name: install cli Windows
+       if: runner.os == 'Windows'
+       id: install-kittycad-cli-win
+       run: $GITHUB_ACTION_PATH/entrypoint-win.sh
+       shell: bash
+-
+     - id: set-output
+       run: echo "::set-output name=version::$(kittycad --version)"
+       shell: bash
+
+```
 
 Locations:
 
-- `.github/workflows/install-kittycad-cli-test.yml:12`
-- `.github/workflows/install-kittycad-cli-test.yml:22`
-
-### missing-permissions (severity: medium)
-
-The workflow file has no top-level `permissions:` key and no job-level `permissions:` key on any of its jobs (`test-install-cli`, `convert-with-powershell`). Without explicit permissions, the workflow inherits the repository's default token permissions, which may be overly broad. Add a top-level `permissions: {}` block (or minimal specific scopes) to restrict the GITHUB_TOKEN.
-
-Locations:
-
-- `.github/workflows/install-kittycad-cli-test.yml:1`
+- `action.yml`
 
 ## Iteration Notes
 
 ### Iteration 1
 
-**Fixes applied:** script-injection, unpinned-uses, missing-permissions
+**Fixes applied:** script-injection, prior-fix
 
 **Notes:**
 
-Fixed 4 findings across 2 files:
-1. action.yml: Replaced `${{ github.action_path }}` with `$GITHUB_ACTION_PATH` in the Linux install step to eliminate script-injection risk.
-2. .github/workflows/install-kittycad-cli-test.yml: (a) Added top-level `permissions: {}` block; (b) Pinned both `actions/checkout@v3` references to full SHA `a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3`; (c) Moved `${{ steps.install-kittycad.outputs.version }}` into an `env:` block as `INSTALLED_VERSION` and referenced it as `$INSTALLED_VERSION` in the shell script.
+I fixed both script-injection findings in action.yml. The prior-fix finding is covered by the same edit.
+
+- **Linux step:** the `github.action_path` expression is no longer pasted into the script. It now goes into the step's `env:` as `ACTION_PATH`, and the step runs `sudo --preserve-env "$ACTION_PATH/entrypoint.sh"`.
+- **Windows step:** I put double quotes around the path, so it now runs `"$GITHUB_ACTION_PATH/entrypoint-win.sh"`. Without them, a path with spaces would be split into separate words.
+
+I haven't run the action after the change.
+
+The last step still writes its version output with `::set-output`. GitHub has deprecated that command. I left it as upstream had it because no finding covered it.
 
